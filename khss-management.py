@@ -201,6 +201,8 @@ def init_db():
     conn.close()
     run_auto_monthly_backup(force_refresh=False)
 
+def to_upper(val: str | None) -> str:
+    return val.strip().upper() if val else ""
 
 def generate_next_reg_no() -> str:
     year = date.today().year
@@ -499,45 +501,45 @@ with mode_tab_public:
                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
-                            reg_no.strip().upper(),
+                            to_upper(reg_no),
                             str(admission_date),
-                            student_name.strip(),
-                            class_name,
-                            father_name.strip(),
-                            mother_name.strip(),
+                            to_upper(student_name),
+                            to_upper(class_name),
+                            to_upper(father_name),
+                            to_upper(mother_name),
                             str(dob),
-                            gender,
-                            caste,
+                            to_upper(gender),
+                            to_upper(caste),
                             mobile_no.strip(),
                             aadhaar_no.strip(),
                             bank_account_no.strip(),
-                            ifsc_code.strip().upper(),
-                            bank_name.strip(),
-                            bank_branch.strip(),
-                            village.strip(),
-                            post_office.strip(),
-                            district.strip(),
-                            state.strip(),
+                            to_upper(ifsc_code),
+                            to_upper(bank_name),
+                            to_upper(bank_branch),
+                            to_upper(village),
+                            to_upper(post_office),
+                            to_upper(district),
+                            to_upper(state),
                         ),
                     )
                     conn.commit()
                     conn.close()
                     run_auto_monthly_backup(force_refresh=True)
                     st.session_state["last_registered_student"] = {
-                        "reg_no": reg_no.strip().upper(),
+                        "reg_no": to_upper(reg_no),
                         "admission_date": str(admission_date),
-                        "student_name": student_name.strip(),
-                        "class_name": class_name,
-                        "father_name": father_name.strip(),
-                        "mother_name": mother_name.strip(),
+                        "student_name": to_upper(student_name),
+                        "class_name": to_upper(class_name),
+                        "father_name": to_upper(father_name),
+                        "mother_name": to_upper(mother_name),
                         "dob": str(dob),
-                        "gender": gender,
-                        "caste": caste,
+                        "gender": to_upper(gender),
+                        "caste": to_upper(caste),
                         "mobile_no": mobile_no.strip(),
-                        "village": village.strip(),
-                        "post_office": post_office.strip(),
-                        "district": district.strip(),
-                        "state": state.strip(),
+                        "village": to_upper(village),
+                        "post_office": to_upper(post_office),
+                        "district": to_upper(district),
+                        "state": to_upper(state),
                     }
                     st.success(
                         f"Admission registered successfully! Registration No: **{reg_no.strip().upper()}**"
