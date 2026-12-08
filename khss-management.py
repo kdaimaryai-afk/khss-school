@@ -331,6 +331,40 @@ def calculate_grade(percentage: float) -> str:
         return "D (3rd Div)"
     return "F (Fail)"
 
+def export_class_list_excel(class_label: str, status_label: str, rows: list[dict]) -> bytes:
+    output = io.BytesIO()
+    issue_date_str = date.today().strftime("%d-%m-%Y")
+
+    meta_df = pd.DataFrame([
+        {"Field": "School Name", "Value": SCHOOL_NAME},
+        {"Field": "Address", "Value": SCHOOL_ADDRESS},
+        {"Field": "Class Filter", "Value": class_label},
+        {"Field": "Enrollment Status", "Value": status_label},
+        {"Field": "Total Students", "Value": str(len(rows))},
+        {"Field": "Generated On", "Value": issue_date_str},
+    ])
+
+    data_df = pd.DataFrame(rows)
+
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        meta_df.to_excel(writer, sheet_name="Register_Summary", index=False)
+        data_df.to_excel(writer, sheet_name="Class_Student_List", index=False)
+
+        ws_list = writer.sheets["Class_Student_List"]
+        footer_row = len(data_df) + 4
+        ws_list.cell(row=footer_row, column=1, value=f"Date: {issue_date_str}")
+        ws_list.cell(
+            row=footer_row,
+            column=max(3, len(data_df.columns)),
+            value="Seal and Signature of the Principal",
+        )
+
+        for ws_name in writer.sheets:
+            ws = writer.sheets[ws_name]
+            for col in ws.columns:
+                max_len = max((len(str(c.value or "")) for c in col), default=12)
+                ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 38)
+    return output.getvalue()
 
 def export_master_excel() -> bytes:
     conn = get_db()
@@ -770,11 +804,15 @@ with mode_tab_admin:
             )
 
             if filtered_students:
-                dir_rows = []
-                for s in filtered_students:
-                    st_status = s.get("status") or "ACTIVE"
-                    dir_rows.append({
-                        "Status": st_status,
+                pr_col1, pr_col2, pr_col3 = st.columns([1.4, 1.8, 2.8])
+                with pr_col1:
+                    if st.button("🖨️ Print Class List", use_container_width=True, key="btn_print_class_list"):
+                        trigger_browser_print()
+
+                full_class_rows = [
+                    {
+                        "Sl No": idx + 1,
+                        "Status": s.get("status") or "ACTIVE",
                         "Reg No": s["reg_no"],
                         "Admission Date": s["admission_date"],
                         "Student Name": s["student_name"],
@@ -788,12 +826,56 @@ with mode_tab_admin:
                         "Aadhaar No": s["aadhaar_no"] if show_full_sensitive else mask_sensitive(s["aadhaar_no"]),
                         "Bank A/C": s["bank_account_no"] if show_full_sensitive else mask_sensitive(s["bank_account_no"]),
                         "IFSC": s["ifsc_code"] or "-",
-                        "Bank & Branch": f"{s['bank_name'] or '-'} ({s['bank_branch'] or '-'})",
-                        "Address": f"{s['village']}, PO {s['post_office']}, {s['district']}, {s['state']}",
+                        "Bank Name": s["bank_name"] or "-",
+                        "Bank Branch": s["bank_branch"] or "-",
+                        "Village": s["village"],
+                        "PO": s["post_office"],
+                        "District": s["district"],
+                        "State": s["state"],
                         "Left Date": s.get("left_date") or "-",
                         "TC / Leaving Remarks": s.get("tc_remarks") or "-",
-                    })
-                st.dataframe(pd.DataFrame(dir_rows), use_container_width=True, hide_index=True)
+                    }
+                    for idx, s in enumerate(filtered_students)
+                ]
+
+                with pr_col2:
+                    safe_cls = "".join(c if c.isalnum() else "_" for c in class_filter)
+                    safe_st = "".join(c if c.isalnum() else "_" for c in status_filter)
+                    cls_excel = export_class_list_excel(class_filter, status_filter, full_class_rows)
+                    st.download_button(
+                        label="📊 Export Class List (.xlsx)",
+                        data=cls_excel,
+                        file_name=f"KHSS_{safe_cls}_{safe_st}_{date.today().strftime('%Y_%m_%d')}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                        key="btn_dl_class_list_xlsx",
+                    )
+
+                with st.expander("📄 Printable Class Register Sheet (All Registered Details)", expanded=False):
+                    st.markdown(f"### 🏫 {SCHOOL_NAME}")
+                    st.caption(
+                        f"{SCHOOL_ADDRESS} | **Class:** {class_filter} | "
+                        f"**Status:** {status_filter} | **Total Students:** {len(full_class_rows)}"
+                    )
+                    st.table(pd.DataFrame(full_class_rows))
+                    st.markdown(
+                        f"""
+                        <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 36px; padding-top: 10px;">
+                            <div>
+                                <strong>Date:</strong> {date.today().strftime('%d-%m-%Y')}
+                            </div>
+                            <div style="text-align: center;">
+                                <div style="border-top: 1px solid #333; width: 240px; padding-top: 6px;">
+                                    <strong>Seal and Signature of the Principal</strong><br>
+                                    <span style="font-size: 13px;">{SCHOOL_NAME}</span>
+                                </div>
+                            </div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+
+                st.dataframe(pd.DataFrame(full_class_rows), use_container_width=True, hide_index=True)
             else:
                 st.info("No students match the selected filter.")
 
