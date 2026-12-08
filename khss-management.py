@@ -77,7 +77,6 @@ DEFAULT_SUBJECTS = [
     "Economics",
     "Artificial Intelligence",
     "Advanced Bodo",
-    "Social Science",
     "Advanced Assamese",
 ]
 
@@ -154,6 +153,15 @@ def init_db():
         )
     """)
 
+    # Safely migrate existing students table to support ACTIVE / LEFT SCHOOL status
+    existing_cols = [r[1] for r in cursor.execute("PRAGMA table_info(students)").fetchall()]
+    if "status" not in existing_cols:
+        cursor.execute("ALTER TABLE students ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'")
+    if "left_date" not in existing_cols:
+        cursor.execute("ALTER TABLE students ADD COLUMN left_date DATE")
+    if "tc_remarks" not in existing_cols:
+        cursor.execute("ALTER TABLE students ADD COLUMN tc_remarks TEXT")
+
     # 2. Fees Collection Table
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS fee_collections (
@@ -203,6 +211,80 @@ def init_db():
 
 def to_upper(val: str | None) -> str:
     return val.strip().upper() if val else ""
+
+def update_student(student_id: int, data: dict):
+    conn = get_db()
+    status_val = to_upper(data.get("status", "ACTIVE")) or "ACTIVE"
+    left_date_val = str(data["left_date"]) if status_val == "LEFT SCHOOL" and data.get("left_date") else None
+    tc_remarks_val = to_upper(data.get("tc_remarks", "")) if status_val == "LEFT SCHOOL" else ""
+
+    conn.execute(
+        """
+        UPDATE students
+        SET reg_no = ?,
+            admission_date = ?,
+            student_name = ?,
+            class_name = ?,
+            father_name = ?,
+            mother_name = ?,
+            dob = ?,
+            gender = ?,
+            caste = ?,
+            mobile_no = ?,
+            aadhaar_no = ?,
+            bank_account_no = ?,
+            ifsc_code = ?,
+            bank_name = ?,
+            bank_branch = ?,
+            village = ?,
+            post_office = ?,
+            district = ?,
+            state = ?,
+            status = ?,
+            left_date = ?,
+            tc_remarks = ?
+        WHERE id = ?
+        """,
+        (
+            to_upper(data["reg_no"]),
+            str(data["admission_date"]),
+            to_upper(data["student_name"]),
+            to_upper(data["class_name"]),
+            to_upper(data["father_name"]),
+            to_upper(data["mother_name"]),
+            str(data["dob"]),
+            to_upper(data["gender"]),
+            to_upper(data["caste"]),
+            data["mobile_no"].strip(),
+            data["aadhaar_no"].strip(),
+            data["bank_account_no"].strip(),
+            to_upper(data["ifsc_code"]),
+            to_upper(data["bank_name"]),
+            to_upper(data["bank_branch"]),
+            to_upper(data["village"]),
+            to_upper(data["post_office"]),
+            to_upper(data["district"]),
+            to_upper(data["state"]),
+            status_val,
+            left_date_val,
+            tc_remarks_val,
+            student_id,
+        ),
+    )
+    conn.commit()
+    conn.close()
+    run_auto_monthly_backup(force_refresh=True)
+
+def delete_student(student_id: int):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM fee_collections WHERE student_id = ?", (student_id,))
+    cursor.execute("DELETE FROM welfare_distributions WHERE student_id = ?", (student_id,))
+    cursor.execute("DELETE FROM exam_marks WHERE student_id = ?", (student_id,))
+    cursor.execute("DELETE FROM students WHERE id = ?", (student_id,))
+    conn.commit()
+    conn.close()
+    run_auto_monthly_backup(force_refresh=True)
 
 def generate_next_reg_no() -> str:
     year = date.today().year
@@ -341,33 +423,7 @@ def export_marksheet_excel(student: dict, exam_name: str, marks_df: pd.DataFrame
                 max_len = max((len(str(c.value or "")) for c in col), default=12)
                 ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 42)
     return output.getvalue()
-
-    header_df = pd.DataFrame([
-        {"Field": "School Name", "Value": SCHOOL_NAME},
-        {"Field": "Address", "Value": SCHOOL_ADDRESS},
-        {"Field": "Examination", "Value": exam_name},
-        {"Field": "Registration No", "Value": student["reg_no"]},
-        {"Field": "Student Name", "Value": student["student_name"]},
-        {"Field": "Class", "Value": student["class_name"]},
-        {"Field": "Father's Name", "Value": student["father_name"]},
-        {"Field": "Mother's Name", "Value": student["mother_name"]},
-        {"Field": "Date of Birth", "Value": str(student["dob"])},
-        {"Field": "Total Marks", "Value": f"{total_obt:.2f} / {total_max:.2f}"},
-        {"Field": "Percentage", "Value": f"{pct:.2f}%"},
-        {"Field": "Grade / Result", "Value": grade},
-    ])
-
-    with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        header_df.to_excel(writer, sheet_name="Student_Info", index=False)
-        marks_df.to_excel(writer, sheet_name="Marksheet", index=False)
-        for ws_name in writer.sheets:
-            ws = writer.sheets[ws_name]
-            for col in ws.columns:
-                max_len = max((len(str(c.value or "")) for c in col), default=12)
-                ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 42)
-    return output.getvalue()
-
-
+    
 # Initialize DB and session state
 init_db()
 if "school_admin_unlocked" not in st.session_state:
@@ -413,7 +469,7 @@ st.markdown(
 # Top Summary Metrics
 conn_stat = get_db()
 cur_stat = conn_stat.cursor()
-cur_stat.execute("SELECT COUNT(*) FROM students")
+cur_stat.execute("SELECT COUNT(*) FROM students WHERE COALESCE(status, 'ACTIVE') = 'ACTIVE'")
 total_students_count = cur_stat.fetchone()[0] or 0
 cur_stat.execute("SELECT SUM(amount) FROM fee_collections")
 total_fees_collected = cur_stat.fetchone()[0] or 0.0
@@ -640,6 +696,7 @@ with mode_tab_admin:
                 st.rerun()
 
         # Load students once for all admin modules
+        # Load students once for all admin modules
         conn_adm = get_db()
         all_students = [
             dict(r)
@@ -649,8 +706,13 @@ with mode_tab_admin:
         ]
         conn_adm.close()
 
+        active_students = [s for s in all_students if (s.get("status") or "ACTIVE") == "ACTIVE"]
         student_lookup = {
             f"{s['reg_no']} | {s['student_name']} ({s['class_name']})": s
+            for s in active_students
+        }
+        all_student_lookup = {
+            f"{s['reg_no']} | {s['student_name']} ({s['class_name']}) [{s.get('status') or 'ACTIVE'}]": s
             for s in all_students
         }
 
@@ -673,15 +735,21 @@ with mode_tab_admin:
         # ----------------------------------------------------------------------
         with sub_dir:
             st.subheader("👥 Registered Students Directory")
-            f_col1, f_col2, f_col3 = st.columns([2, 2, 1.5])
+            f_col1, f_col2, f_col3, f_col4 = st.columns([1.5, 1.8, 2, 1.5])
             with f_col1:
-                class_filter = st.selectbox("Filter by Class", ["All Classes"] + CLASSES_LIST)
+                status_filter = st.selectbox("Enrollment Status", ["ACTIVE", "LEFT SCHOOL", "All Students"])
             with f_col2:
-                search_query = st.text_input("Search by Student Name, Reg No, or Mobile")
+                class_filter = st.selectbox("Filter by Class", ["All Classes"] + CLASSES_LIST)
             with f_col3:
+                search_query = st.text_input("Search by Student Name, Reg No, or Mobile")
+            with f_col4:
                 show_full_sensitive = st.checkbox("Show Full Aadhaar & Bank A/C", value=False)
 
             filtered_students = all_students
+            if status_filter != "All Students":
+                filtered_students = [
+                    s for s in filtered_students if (s.get("status") or "ACTIVE") == status_filter
+                ]
             if class_filter != "All Classes":
                 filtered_students = [s for s in filtered_students if s["class_name"] == class_filter]
             if search_query.strip():
@@ -694,12 +762,19 @@ with mode_tab_admin:
                     or q in (s["mobile_no"] or "").lower()
                 ]
 
-            st.caption(f"Showing **{len(filtered_students)}** of **{len(all_students)}** registered students.")
+            active_total = sum(1 for s in all_students if (s.get("status") or "ACTIVE") == "ACTIVE")
+            left_total = sum(1 for s in all_students if (s.get("status") or "ACTIVE") == "LEFT SCHOOL")
+            st.caption(
+                f"Showing **{len(filtered_students)}** students  |  "
+                f"Active: **{active_total}**  |  Left School: **{left_total}**"
+            )
 
             if filtered_students:
                 dir_rows = []
                 for s in filtered_students:
+                    st_status = s.get("status") or "ACTIVE"
                     dir_rows.append({
+                        "Status": st_status,
                         "Reg No": s["reg_no"],
                         "Admission Date": s["admission_date"],
                         "Student Name": s["student_name"],
@@ -715,10 +790,150 @@ with mode_tab_admin:
                         "IFSC": s["ifsc_code"] or "-",
                         "Bank & Branch": f"{s['bank_name'] or '-'} ({s['bank_branch'] or '-'})",
                         "Address": f"{s['village']}, PO {s['post_office']}, {s['district']}, {s['state']}",
+                        "Left Date": s.get("left_date") or "-",
+                        "TC / Leaving Remarks": s.get("tc_remarks") or "-",
                     })
                 st.dataframe(pd.DataFrame(dir_rows), use_container_width=True, hide_index=True)
             else:
                 st.info("No students match the selected filter.")
+
+            if all_students:
+                st.divider()
+                st.markdown("#### ✏️ Update Details, Mark 'Left School', or 🗑️ Delete Student")
+                student_lookup_with_status = {
+                    f"{s['reg_no']} | {s['student_name']} ({s['class_name']}) [{s.get('status') or 'ACTIVE'}]": s
+                    for s in all_students
+                }
+                sel_edit_label = st.selectbox(
+                    "Select Student",
+                    list(student_lookup_with_status.keys()),
+                    key="edit_del_student_select",
+                )
+                stu = student_lookup_with_status[sel_edit_label]
+                curr_status = stu.get("status") or "ACTIVE"
+
+                with st.form(f"edit_student_form_{stu['id']}"):
+                    st.markdown("##### Enrollment Status & Transfer Certificate (TC) Details")
+                    st_c1, st_c2, st_c3 = st.columns([1.2, 1.2, 2.6])
+                    with st_c1:
+                        u_status = st.selectbox(
+                            "Enrollment Status *",
+                            ["ACTIVE", "LEFT SCHOOL"],
+                            index=0 if curr_status == "ACTIVE" else 1,
+                        )
+                    with st_c2:
+                        default_left = (
+                            datetime.strptime(str(stu["left_date"])[:10], "%Y-%m-%d").date()
+                            if stu.get("left_date")
+                            else date.today()
+                        )
+                        u_left_date = st.date_input("Date of Leaving (if Left School)", value=default_left)
+                    with st_c3:
+                        u_tc_remarks = st.text_input(
+                            "TC No. / Reason for Leaving (stored in CAPITAL LETTERS)",
+                            value=stu.get("tc_remarks") or "",
+                            placeholder="e.g., TC NO. 45/2026 - SHIFTED TO ANOTHER SCHOOL",
+                        )
+
+                    st.markdown("##### Student Personal, Bank & Address Details")
+                    u1, u2, u3 = st.columns(3)
+                    with u1:
+                        u_reg_no = st.text_input("Registration No. *", value=stu["reg_no"])
+                        u_name = st.text_input("Student Name *", value=stu["student_name"])
+                        u_father = st.text_input("Father's Name *", value=stu["father_name"])
+                        u_dob = st.date_input(
+                            "Date of Birth *",
+                            value=datetime.strptime(str(stu["dob"])[:10], "%Y-%m-%d").date(),
+                        )
+                        u_mobile = st.text_input("Mobile Number *", value=stu["mobile_no"] or "")
+                        u_ifsc = st.text_input("IFSC Code", value=stu["ifsc_code"] or "")
+                    with u2:
+                        u_adm_date = st.date_input(
+                            "Admission Date *",
+                            value=datetime.strptime(str(stu["admission_date"])[:10], "%Y-%m-%d").date(),
+                        )
+                        u_class = st.selectbox(
+                            "Class *",
+                            CLASSES_LIST,
+                            index=CLASSES_LIST.index(stu["class_name"]) if stu["class_name"] in CLASSES_LIST else 0,
+                        )
+                        u_mother = st.text_input("Mother's Name *", value=stu["mother_name"])
+                        u_gender = st.selectbox(
+                            "Gender *",
+                            GENDER_OPTIONS,
+                            index=GENDER_OPTIONS.index(stu["gender"]) if stu["gender"] in GENDER_OPTIONS else 0,
+                        )
+                        u_aadhaar = st.text_input("Aadhaar Number", value=stu["aadhaar_no"] or "")
+                        u_bank_name = st.text_input("Bank Name", value=stu["bank_name"] or "")
+                    with u3:
+                        u_caste = st.selectbox(
+                            "Caste *",
+                            CASTE_OPTIONS,
+                            index=CASTE_OPTIONS.index(stu["caste"]) if stu["caste"] in CASTE_OPTIONS else 0,
+                        )
+                        u_bank_ac = st.text_input("Bank Account Number", value=stu["bank_account_no"] or "")
+                        u_bank_branch = st.text_input("Bank Branch", value=stu["bank_branch"] or "")
+                        u_village = st.text_input("Village *", value=stu["village"] or "")
+                        u_po = st.text_input("Post Office (PO) *", value=stu["post_office"] or "")
+                        u_dist = st.text_input("District *", value=stu["district"] or "")
+                        u_state = st.text_input("State *", value=stu["state"] or "")
+
+                    save_changes = st.form_submit_button("💾 Save Student Updates", type="primary", use_container_width=True)
+                    if save_changes:
+                        if not u_reg_no.strip() or not u_name.strip() or not u_father.strip() or not u_mother.strip() or not u_mobile.strip():
+                            st.error("Please keep all required (*) fields filled.")
+                        else:
+                            try:
+                                update_student(
+                                    stu["id"],
+                                    {
+                                        "reg_no": u_reg_no,
+                                        "admission_date": u_adm_date,
+                                        "student_name": u_name,
+                                        "class_name": u_class,
+                                        "father_name": u_father,
+                                        "mother_name": u_mother,
+                                        "dob": u_dob,
+                                        "gender": u_gender,
+                                        "caste": u_caste,
+                                        "mobile_no": u_mobile,
+                                        "aadhaar_no": u_aadhaar,
+                                        "bank_account_no": u_bank_ac,
+                                        "ifsc_code": u_ifsc,
+                                        "bank_name": u_bank_name,
+                                        "bank_branch": u_bank_branch,
+                                        "village": u_village,
+                                        "post_office": u_po,
+                                        "district": u_dist,
+                                        "state": u_state,
+                                        "status": u_status,
+                                        "left_date": u_left_date,
+                                        "tc_remarks": u_tc_remarks,
+                                    },
+                                )
+                                st.success(f"Updated record for **{to_upper(u_name)}** (Status: **{u_status}**).")
+                                st.rerun()
+                            except sqlite3.IntegrityError:
+                                st.error("That Registration No. is already used by another student.")
+
+                with st.expander(f"🗑️ Permanently Delete Student Record: {stu['student_name']} ({stu['reg_no']})", expanded=False):
+                    st.warning(
+                        "Use Permanent Delete only for duplicate or wrong entries. "
+                        "If a student has left the school, set their Enrollment Status to 'LEFT SCHOOL' above so their fee and exam history stays preserved."
+                    )
+                    confirm_del = st.checkbox(
+                        f"Confirm permanent deletion of {stu['student_name']} ({stu['reg_no']})",
+                        key=f"confirm_del_{stu['id']}",
+                    )
+                    if st.button(
+                        "🗑️ Permanently Delete Student",
+                        type="secondary",
+                        disabled=not confirm_del,
+                        key=f"btn_del_{stu['id']}",
+                    ):
+                        delete_student(stu["id"])
+                        st.success(f"Permanently deleted student record for **{stu['student_name']}**.")
+                        st.rerun()
 
         # ----------------------------------------------------------------------
         # ADMIN SUB-TAB 2: FEES COLLECTION
