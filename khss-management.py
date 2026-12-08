@@ -31,6 +31,8 @@ CLASSES_LIST = [
     "Class 8 BM",
     "Class 9 BM",
     "Class 10 BM",
+    "Class 11 ARTS",
+    "Class 12 ARTS",
 ]
 
 GENDER_OPTIONS = ["Male", "Female", "Other"]
@@ -40,6 +42,7 @@ FEE_TYPES = [
     "Puja",
     "Teachers' Day",
     "Children's Day",
+    "Teacher's Farewell",
     "Other (Custom Reason)",
 ]
 WELFARE_ITEMS = [
@@ -53,15 +56,29 @@ EXAM_NAMES = [
     "Unit Test 1",
     "Half Yearly",
     "Unit Test 2",
+    "Pre Test",
     "Annual Examination",
 ]
 DEFAULT_SUBJECTS = [
-    "MIL (Assamese / Bodo)",
+    "MIL (Bodo)",
+    "MIL (Assamese)",
     "English",
     "General Mathematics",
     "General Science",
     "Social Science",
     "Hindi / Elective",
+    "IT/ITeS",
+    "Tourism / Elective",
+    "History / Elective",
+    "Health Care",
+    "Political Science",
+    "Education",
+    "Logic & Philosophy",
+    "Economics",
+    "Artificial Intelligence",
+    "Advanced Bodo",
+    "Social Science",
+    "Advanced Assamese",
 ]
 
 
