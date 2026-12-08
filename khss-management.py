@@ -407,7 +407,7 @@ with mode_tab_public:
     st.subheader("📝 Student Admission Registration Form")
     st.info(
         "This Admission Registration section is open to all students, parents, and staff. "
-        "Please fill in all details accurately."
+        "Please fill in all details accurately. Request you to use only CAPITAL letters."
     )
 
     suggested_reg_no = generate_next_reg_no()
