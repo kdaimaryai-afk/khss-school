@@ -304,6 +304,43 @@ def export_marksheet_excel(student: dict, exam_name: str, marks_df: pd.DataFrame
     total_max = float(marks_df["Max Marks"].sum()) if not marks_df.empty else 0.0
     pct = round((total_obt / total_max) * 100, 2) if total_max > 0 else 0.0
     grade = calculate_grade(pct)
+    issue_date_str = date.today().strftime("%d-%m-%Y")
+
+    header_df = pd.DataFrame([
+        {"Field": "School Name", "Value": SCHOOL_NAME},
+        {"Field": "Address", "Value": SCHOOL_ADDRESS},
+        {"Field": "Examination", "Value": exam_name},
+        {"Field": "Registration No", "Value": student["reg_no"]},
+        {"Field": "Student Name", "Value": student["student_name"]},
+        {"Field": "Class", "Value": student["class_name"]},
+        {"Field": "Father's Name", "Value": student["father_name"]},
+        {"Field": "Mother's Name", "Value": student["mother_name"]},
+        {"Field": "Date of Birth", "Value": str(student["dob"])},
+        {"Field": "Total Marks", "Value": f"{total_obt:.2f} / {total_max:.2f}"},
+        {"Field": "Percentage", "Value": f"{pct:.2f}%"},
+        {"Field": "Grade / Result", "Value": grade},
+        {"Field": "Date of Issue", "Value": issue_date_str},
+    ])
+
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        header_df.to_excel(writer, sheet_name="Student_Info", index=False)
+        marks_df.to_excel(writer, sheet_name="Marksheet", index=False)
+
+        ws_marks = writer.sheets["Marksheet"]
+        footer_row = len(marks_df) + 5
+        ws_marks.cell(row=footer_row, column=1, value=f"Date: {issue_date_str}")
+        ws_marks.cell(
+            row=footer_row,
+            column=max(3, len(marks_df.columns)),
+            value="Seal and Signature of the Principal",
+        )
+
+        for ws_name in writer.sheets:
+            ws = writer.sheets[ws_name]
+            for col in ws.columns:
+                max_len = max((len(str(c.value or "")) for c in col), default=12)
+                ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 42)
+    return output.getvalue()
 
     header_df = pd.DataFrame([
         {"Field": "School Name", "Value": SCHOOL_NAME},
@@ -406,7 +443,7 @@ mode_tab_public, mode_tab_admin = st.tabs([
 with mode_tab_public:
     st.subheader("📝 Student Admission Registration Form")
     st.info(
-        "This Admission Registration section is open to all students, parents, and staff. "
+        "This Admission Registration section is open to all students, parents, and staff."
         "Please fill in all details accurately. Request you to use only CAPITAL letters."
     )
 
@@ -1027,6 +1064,23 @@ with mode_tab_admin:
                             m1.metric("Grand Total", f"{total_obt:.2f} / {total_max:.2f}")
                             m2.metric("Overall Percentage", f"{overall_pct:.2f}%")
                             m3.metric("Division / Grade", grade_str)
+
+                            st.markdown(
+                                f"""
+                                <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 48px; padding-top: 12px;">
+                                    <div>
+                                        <strong>Date:</strong> {date.today().strftime('%d-%m-%Y')}
+                                    </div>
+                                    <div style="text-align: center;">
+                                        <div style="border-top: 1px solid #333; width: 240px; padding-top: 6px;">
+                                            <strong>Seal and Signature of the Principal</strong><br>
+                                            <span style="font-size: 13px;">{SCHOOL_NAME}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                """,
+                                unsafe_allow_html=True,
+                            )
 
         # ----------------------------------------------------------------------
         # ADMIN SUB-TAB 5: MONTHLY DATABASE BACKUP, RESTORE & EXCEL EXPORT
